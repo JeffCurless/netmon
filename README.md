@@ -390,12 +390,12 @@ Rules for picoOS apps:
 
 ## Memory budget
 
-Pico W with Display Pack 2 (NetMon 0.2.4, picoOS 0.5.3, `-Os`):
+Pico W with Display Pack 2 (NetMon 0.4.0, picoOS 0.8.0, `-Os`):
 
 | | Used | Free |
 |---|---|---|
-| SRAM (264 KB) | ~232 KB | ~32 KB |
-| Flash (2 MB) | ~527 KB | Firmware must stay below the 1 MB file-system offset |
+| SRAM (264 KB) | ~231 KB | ~33 KB |
+| Flash (2 MB) | ~532 KB | Firmware must stay below the 1 MB file-system offset |
 
 The display framebuffer (75 KB) and the 64 KB kernel heap, which holds every thread stack, take the largest shares of SRAM. Keep about 30 KB of SRAM free on WiFi builds: BTstack allocates from what the linker leaves. For a full breakdown after a build:
 

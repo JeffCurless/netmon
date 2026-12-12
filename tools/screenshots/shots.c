@@ -69,7 +69,7 @@ int dev_ioctl(dev_id_t id, uint32_t cmd, void *arg)
 /* ---- kernel stubs -------------------------------------------------------- */
 void kmutex_init(kmutex_t *m)   { (void)m; }
 void kmutex_lock(kmutex_t *m)   { (void)m; }
-void kmutex_unlock(kmutex_t *m) { (void)m; }
+bool kmutex_unlock(kmutex_t *m) { (void)m; return true; }
 void kmem_stats(uint32_t *used, uint32_t *free_bytes, uint32_t *largest)
 {
     *used = 40960u; *free_bytes = 24576u; *largest = 20480u;

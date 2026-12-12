@@ -1467,6 +1467,12 @@ static void watch_bt_window(const bt_scan_result_t *items, int count)
  * address is in stored order (BT: LSB first). */
 static char s_file_buf[512];   /* watch file I/O; main thread only */
 
+/* fs_write() the whole buffer.  False if the file system took less (full). */
+static bool file_put(int fd, const char *buf, int len)
+{
+    return fs_write(fd, (const uint8_t *)buf, (uint32_t)len) == len;
+}
+
 static int hexval(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
@@ -1508,7 +1514,8 @@ static void watch_load(void)
     kmutex_unlock(&s_watch_lock);
 }
 
-/* Write the list to flash.  False if the file system refused (busy). */
+/* Write the list to flash.  False if that failed (file system busy or full,
+ * or a flash error): the caller tries again later. */
 static bool watch_save(void)
 {
     int len = 0;
@@ -1524,14 +1531,17 @@ static bool watch_save(void)
     kmutex_unlock(&s_watch_lock);
 
     if (len == 0) {
-        fs_delete(WATCH_FILE);
-        return true;
+        if (fs_delete(WATCH_FILE) == 0) return true;
+        /* Failed, or there was no file: only a file still there is an error. */
+        int old = fs_open(WATCH_FILE, VFS_O_RDONLY);
+        if (old < 0) return true;
+        fs_close(old);
+        return false;
     }
     int fd = fs_open(WATCH_FILE, VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC);
     if (fd < 0) return false;
-    fs_write(fd, (const uint8_t *)s_file_buf, (uint32_t)len);
-    fs_close(fd);
-    return true;
+    bool ok = file_put(fd, s_file_buf, len);
+    return fs_close(fd) == 0 && ok;   /* close commits: always call it */
 }
 
 /* ---- survey log ------------------------------------------------------------ *
@@ -1656,7 +1666,7 @@ static bool log_write_wifi(void)
     int fd = fs_open(LOG_WIFI_FILE, VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC);
     if (fd < 0) return false;
     static const char hdr[] = "bssid,ssid,ch,security,best_dbm,vendor,first_s,last_s\n";
-    fs_write(fd, (const uint8_t *)hdr, sizeof(hdr) - 1u);
+    bool ok = file_put(fd, hdr, (int)sizeof(hdr) - 1);
     for (int i = 0; i < s_wlog_n; i++) {
         const wlog_t *e = &s_wlog[i];
         const uint8_t *b = e->bssid;
@@ -1670,10 +1680,9 @@ static bool log_write_wifi(void)
                          v ? v : "", (unsigned long)e->first_s,
                          (unsigned long)e->last_s);
         if (n > (int)sizeof(line) - 1) n = (int)sizeof(line) - 1;
-        fs_write(fd, (const uint8_t *)line, (uint32_t)n);
+        ok = ok && file_put(fd, line, n);
     }
-    fs_close(fd);
-    return true;
+    return fs_close(fd) == 0 && ok;
 }
 
 static bool log_write_bt(void)
@@ -1682,7 +1691,7 @@ static bool log_write_bt(void)
     int fd = fs_open(LOG_BT_FILE, VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC);
     if (fd < 0) return false;
     static const char hdr[] = "addr,name,type,best_dbm,kind,first_s,last_s\n";
-    fs_write(fd, (const uint8_t *)hdr, sizeof(hdr) - 1u);
+    bool ok = file_put(fd, hdr, (int)sizeof(hdr) - 1);
     for (int i = 0; i < s_blog_n; i++) {
         const blog_t *e = &s_blog[i];
         const uint8_t *a = e->addr;
@@ -1696,10 +1705,9 @@ static bool log_write_bt(void)
                          e->tag ? e->tag : "", (unsigned long)e->first_s,
                          (unsigned long)e->last_s);
         if (n > (int)sizeof(line) - 1) n = (int)sizeof(line) - 1;
-        fs_write(fd, (const uint8_t *)line, (uint32_t)n);
+        ok = ok && file_put(fd, line, n);
     }
-    fs_close(fd);
-    return true;
+    return fs_close(fd) == 0 && ok;
 }
 
 /* Write both logs if anything changed.  Main thread. */
@@ -3263,15 +3271,15 @@ static void scan_worker_entry(void *arg)
         if (want != running) {
             radio_stop(running);
             running = RADIO_NONE;
-            if (want == RADIO_NONE) {
-                sys_sleep(100);
-                continue;
-            }
-            if (!radio_start(want)) {
+            if (want != RADIO_NONE && !radio_start(want)) {
                 sys_sleep(SCAN_RETRY_MS);
                 continue;
             }
             running = want;
+        }
+        if (running == RADIO_NONE) {   /* menu or About: nothing to wait on */
+            sys_sleep(100);
+            continue;
         }
 
         /* Blocks until the next window (at most ~1 s), or returns STOPPED
@@ -3550,7 +3558,7 @@ void netmon_entry(void *arg)
             s_watch_dirty = false;
             save_wait     = !watch_save();
             if (save_wait) {
-                s_watch_dirty = true;          /* fs busy: try again later */
+                s_watch_dirty = true;          /* not saved: try again later */
                 save_retry    = now;
             }
         }
